@@ -963,6 +963,7 @@
             <div class="config-card">
               <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
                 <input type="text" id="hlrMsisdnInput" placeholder="+33612345678" style="min-width:220px;" autocomplete="off" />
+                <select id="hlrRouteSelect" title="Route HLR (automatique = choix du fournisseur)"><option value="">Route : automatique</option></select>
                 <button class="btn btn-sm btn-primary" id="hlrLookupBtn" type="button">Vérifier</button>
                 <label style="font-size:12.5px; color:var(--text-dim);"><input type="checkbox" id="hlrForce" /> Forcer une nouvelle requête</label>
               </div>
@@ -984,7 +985,7 @@
               <div style="overflow-x:auto;">
                 <table class="compact-table">
                   <thead>
-                    <tr><th>Date</th><th>Numéro</th><th>Statut</th><th>Réseau d'origine</th><th>Porté vers</th><th>Roaming</th><th>MCC/MNC</th><th>Coût</th><th>Contexte</th></tr>
+                    <tr><th>Date</th><th>Numéro</th><th>Statut</th><th>Réseau d'origine</th><th>Porté vers</th><th>Roaming</th><th>MCC/MNC</th><th>Route</th><th>Coût</th><th>Contexte</th></tr>
                   </thead>
                   <tbody id="hlrHistoryBody"></tbody>
                 </table>
@@ -3461,7 +3462,13 @@ const HLR_STATUS = {
   INVALID_MSISDN: { cls: 'failed',    label: 'Invalide', help: 'Numéro inexistant ou non attribué.' },
   UNDETERMINED:   { cls: 'pending',   label: 'Indéterminé', help: "L'opérateur n'a pas pu confirmer l'état du numéro (erreur réseau)." },
 };
-function hlrStatusPill(status) {
+// REJECTED = la route n'a pas obtenu de réponse de l'opérateur : NON facturé,
+// et ne dit rien sur l'existence du numéro → on l'affiche explicitement plutôt
+// que le "UNDETERMINED" générique renvoyé dans ce cas.
+function hlrStatusPill(status, processingStatus) {
+  if (processingStatus === 'REJECTED') {
+    return '<span class="pill timeout" title="La route n\'a pas obtenu de réponse de l\'opérateur. Non facturé : réessaie sur une autre route.">Rejeté — non facturé</span>';
+  }
   const s = HLR_STATUS[status];
   if (!s) return `<span class="pill pending">${escapeAttr(status || '—')}</span>`;
   return `<span class="pill ${s.cls}" title="${escapeAttr(s.help)}">${s.label}</span>`;
@@ -3481,17 +3488,18 @@ function renderHlrResult(r) {
     <div class="table-card" style="padding:16px 18px;">
       <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
         <span class="mono" style="font-size:17px;">${escapeAttr(r.msisdn)}</span>
-        ${hlrStatusPill(r.connectivity_status)}
+        ${hlrStatusPill(r.connectivity_status, r.processing_status)}
+        ${r.processing_status === 'REJECTED' && hlrNextRoute(r.route) ? `<button class="btn btn-sm" type="button" id="hlrRetryBtn" data-route="${hlrNextRoute(r.route)}">Réessayer sur la route ${hlrNextRoute(r.route)}</button>` : ''}
         ${r.cached ? '<span style="font-size:12px; color:var(--text-faint);">résultat enregistré du ' + fmtTime(r.created_at) + ' (non re-facturé)</span>' : ''}
       </div>
-      <p style="margin:0 0 12px; font-size:13px; color:var(--text-dim);">${s ? s.help : ''}${r.error_description ? ' — ' + escapeAttr(r.error_description) : ''}</p>
+      <p style="margin:0 0 12px; font-size:13px; color:var(--text-dim);">${r.processing_status === 'REJECTED' ? "La route n'a pas obtenu de réponse de l'opérateur : cela ne veut pas dire que le numéro n'existe pas. Aucun coût." : (s ? s.help : '')}${r.error_description ? ' — ' + escapeAttr(r.error_description) : ''}</p>
       <table class="compact-table">
         <tbody>
           <tr><td>Réseau d'origine</td><td>${escapeAttr([r.original_network, r.original_country].filter(Boolean).join(', ') || '—')}</td></tr>
           <tr><td>Porté (portabilité)</td><td>${hlrYesNo(r.is_ported, r.ported_network)}</td></tr>
           <tr><td>En roaming</td><td>${hlrYesNo(r.is_roaming, roaming)}</td></tr>
           <tr><td>MCC/MNC actuel</td><td class="mono">${escapeAttr(r.mccmnc || '—')}</td></tr>
-          <tr><td>Source</td><td class="mono">${escapeAttr(r.data_source || '—')} / ${escapeAttr(r.processing_status || '—')}</td></tr>
+          <tr><td>Source</td><td class="mono">${escapeAttr(r.data_source || '—')} / ${escapeAttr(r.processing_status || '—')} / route ${escapeAttr(r.route || '—')}</td></tr>
           <tr><td>Coût</td><td class="mono">${hlrCost(r.cost)}</td></tr>
         </tbody>
       </table>
@@ -3511,7 +3519,12 @@ async function runHlrLookup(context) {
   try {
     const res = await adminFetch('/api/hlr/lookup', {
       method: 'POST',
-      body: JSON.stringify({ msisdn, force: document.getElementById('hlrForce').checked, context: context || 'manuel' }),
+      body: JSON.stringify({
+        msisdn,
+        force: document.getElementById('hlrForce').checked,
+        route: document.getElementById('hlrRouteSelect').value || undefined,
+        context: context || 'manuel',
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -3520,6 +3533,7 @@ async function runHlrLookup(context) {
       return;
     }
     msg.textContent = '';
+    hlrLastContext = context || 'manuel';
     renderHlrResult(data);
     loadHlrHistory();
     if (!data.cached) loadHlrBalance();
@@ -3531,6 +3545,22 @@ async function runHlrLookup(context) {
     btn.disabled = false;
   }
 }
+
+let hlrRoutes = [];
+let hlrLastContext = 'manuel';
+// Route suivante dans la liste du compte, après celle qui vient d'être rejetée.
+function hlrNextRoute(current) {
+  if (!hlrRoutes.length) return null;
+  const i = hlrRoutes.indexOf(current);
+  const next = hlrRoutes[(i + 1) % hlrRoutes.length];
+  return next === current ? null : next;
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('#hlrRetryBtn');
+  if (!btn) return;
+  document.getElementById('hlrRouteSelect').value = btn.dataset.route;
+  runHlrLookup(hlrLastContext);
+});
 
 async function loadHlrBalance() {
   const el = document.getElementById('hlrBalance');
@@ -3545,18 +3575,19 @@ async function loadHlrHistory() {
   const body = document.getElementById('hlrHistoryBody');
   const rows = await adminFetch('/api/hlr/lookups?limit=100').then(r => r.json());
   if (!rows.length) {
-    body.innerHTML = '<tr><td colspan="9" class="empty-state">Aucune vérification pour le moment.</td></tr>';
+    body.innerHTML = '<tr><td colspan="10" class="empty-state">Aucune vérification pour le moment.</td></tr>';
     return;
   }
   body.innerHTML = rows.map(r => `
     <tr>
       <td class="mono">${fmtTime(r.created_at)}</td>
       <td class="mono">${escapeAttr(r.msisdn)}</td>
-      <td>${hlrStatusPill(r.connectivity_status)}</td>
+      <td>${hlrStatusPill(r.connectivity_status, r.processing_status)}</td>
       <td class="truncate-sm">${escapeAttr([r.original_network, r.original_country].filter(Boolean).join(', ') || '—')}</td>
       <td class="truncate-sm">${r.is_ported ? escapeAttr(r.ported_network || 'Oui') : (r.is_ported === false ? 'Non' : '—')}</td>
       <td class="truncate-sm">${r.is_roaming ? escapeAttr(r.roaming_country || r.roaming_network || 'Oui') : (r.is_roaming === false ? 'Non' : '—')}</td>
       <td class="mono">${escapeAttr(r.mccmnc || '—')}</td>
+      <td class="mono">${escapeAttr(r.route || '—')}</td>
       <td class="mono">${hlrCost(r.cost)}</td>
       <td class="truncate-sm">${escapeAttr(r.context || '')}</td>
     </tr>`).join('');
@@ -3566,6 +3597,11 @@ async function loadHlrPage() {
   if (!getAdminKey()) { showHlrLock(); return; }
   try {
     const status = await adminFetch('/api/hlr/status').then(r => r.json());
+    hlrRoutes = status.routes || [];
+    const sel = document.getElementById('hlrRouteSelect');
+    const previous = sel.value;
+    sel.innerHTML = '<option value="">Route : automatique</option>' + hlrRoutes.map(r => `<option value="${escapeAttr(r)}">Route ${escapeAttr(r)}</option>`).join('');
+    if (hlrRoutes.includes(previous)) sel.value = previous;
     showHlrPanel();
     const msg = document.getElementById('hlrMsg');
     if (!status.configured) {

@@ -74,9 +74,22 @@ function normalizeMsisdn(input) {
   return s;
 }
 
-// POST /hlr-lookup — lookup synchrone d'un numéro.
-async function lookup(msisdn) {
-  return request("POST", "/hlr-lookup", { msisdn });
+// POST /hlr-lookup — lookup synchrone d'un numéro. `route` (3 caractères,
+// ex : "IP1") force une route précise ; absent = sélection automatique du
+// fournisseur. Utile quand une route est rejetée par l'opérateur (REJECTED,
+// non facturé) : on peut réessayer sur une autre.
+async function lookup(msisdn, route) {
+  const payload = { msisdn };
+  if (route) payload.route = route;
+  return request("POST", "/hlr-lookup", payload);
+}
+
+// Routes HLR proposées dans le dashboard (celles activées sur le compte).
+function availableRoutes() {
+  return String(process.env.HLR_ROUTES || "V11,NVX,MS9,DV8,SV3,IP1")
+    .split(",")
+    .map((r) => r.trim().toUpperCase())
+    .filter((r) => /^[A-Z0-9]{3}$/.test(r));
 }
 
 // GET /balance — crédit restant sur le compte (en EUR).
@@ -84,4 +97,4 @@ async function getBalance() {
   return request("GET", "/balance");
 }
 
-module.exports = { credsConfigured, normalizeMsisdn, lookup, getBalance };
+module.exports = { credsConfigured, normalizeMsisdn, lookup, getBalance, availableRoutes };

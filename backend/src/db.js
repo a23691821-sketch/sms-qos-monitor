@@ -327,5 +327,8 @@ CREATE TABLE IF NOT EXISTS hlr_lookups (
 );
 CREATE INDEX IF NOT EXISTS idx_hlr_lookups_msisdn ON hlr_lookups(msisdn, created_at);
 `);
+if (!db.prepare(`PRAGMA table_info(hlr_lookups)`).all().some((c) => c.name === "route")) {
+  db.exec("ALTER TABLE hlr_lookups ADD COLUMN route TEXT");
+}
 
 module.exports = db;

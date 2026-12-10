@@ -36,7 +36,7 @@ function toRow(r) {
 }
 
 router.get("/status", (req, res) => {
-  res.json({ configured: hlr.credsConfigured(), cacheMinutes: cacheMinutes() });
+  res.json({ configured: hlr.credsConfigured(), cacheMinutes: cacheMinutes(), routes: hlr.availableRoutes() });
 });
 
 router.get("/balance", async (req, res) => {
@@ -54,20 +54,25 @@ router.get("/lookups", (req, res) => {
   res.json(rows.map(toRow));
 });
 
-// Body : { msisdn, force?, context? } — context = d'où vient la demande
-// (ex : "test #123"), purement informatif pour l'historique.
+// Body : { msisdn, force?, context?, route? } — context = d'où vient la
+// demande (ex : "test #123"), purement informatif pour l'historique ;
+// route = route HLR forcée (absente = automatique).
 router.post("/lookup", async (req, res) => {
   const { msisdn: rawMsisdn, force, context } = req.body || {};
   const msisdn = hlr.normalizeMsisdn(rawMsisdn);
   if (!msisdn) {
     return res.status(400).json({ error: "Numéro invalide : format international attendu (ex : +33612345678)." });
   }
+  const route = req.body?.route ? String(req.body.route).trim().toUpperCase() : null;
+  if (route && !/^[A-Z0-9]{3}$/.test(route)) {
+    return res.status(400).json({ error: "Route invalide (3 caractères, ex : IP1)." });
+  }
   if (!hlr.credsConfigured()) {
     return res.status(503).json({ error: "Vérification HLR désactivée : HLR_LOOKUPS_API_KEY / HLR_LOOKUPS_API_SECRET absents du .env." });
   }
 
   const minutes = cacheMinutes();
-  if (!force && minutes > 0) {
+  if (!force && !route && minutes > 0) {
     const since = new Date(Date.now() - minutes * 60 * 1000).toISOString();
     const cached = db
       .prepare(`SELECT * FROM hlr_lookups WHERE msisdn = ? AND created_at >= ? AND processing_status = 'COMPLETED' ORDER BY id DESC LIMIT 1`)
@@ -77,7 +82,7 @@ router.post("/lookup", async (req, res) => {
 
   let r;
   try {
-    r = await hlr.lookup(msisdn);
+    r = await hlr.lookup(msisdn, route);
   } catch (err) {
     console.error("[hlr] POST /lookup erreur:", err.response?.status, JSON.stringify(err.response?.data) || err.message);
     return res.status(502).json({ error: errorMessage(err) });
@@ -89,8 +94,8 @@ router.post("/lookup", async (req, res) => {
         msisdn, provider_lookup_id, connectivity_status, processing_status, mccmnc,
         original_network, original_country, is_ported, ported_network,
         is_roaming, roaming_network, roaming_country, data_source,
-        error_description, cost, context, raw_response, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        error_description, cost, context, raw_response, created_at, route
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     .run(
       msisdn,
@@ -110,7 +115,8 @@ router.post("/lookup", async (req, res) => {
       r.cost != null && r.cost !== "" ? Number(r.cost) : null,
       context ? String(context).slice(0, 200) : null,
       JSON.stringify(r),
-      new Date().toISOString()
+      new Date().toISOString(),
+      r.route || route || null
     );
 
   const row = db.prepare(`SELECT * FROM hlr_lookups WHERE id = ?`).get(info.lastInsertRowid);
