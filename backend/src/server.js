@@ -8,6 +8,7 @@ const apiRoutes = require("./routes/api");
 const testsmsApiRoutes = require("./routes/testsms-api");
 const costsApiRoutes = require("./routes/costs-api");
 const clientApiRoutes = require("./routes/client-api");
+const hlrApiRoutes = require("./routes/hlr-api");
 const { startScheduler } = require("./scheduler");
 const { requireSession, handleLogin, handleLogout } = require("./session-auth");
 const { handleClientLogin, handleClientLogout } = require("./client-auth");
@@ -51,6 +52,7 @@ app.use(express.static(path.join(__dirname, "..", "public")));
 app.use("/api", apiRoutes);
 app.use("/api/testsms", testsmsApiRoutes);
 app.use("/api/costs", costsApiRoutes);
+app.use("/api/hlr", hlrApiRoutes);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {

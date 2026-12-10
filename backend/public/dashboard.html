@@ -505,6 +505,9 @@
       <button class="nav-item" data-page="phones" data-title="Téléphones de test">
         <span class="nav-icon">☎</span>Téléphones
       </button>
+      <button class="nav-item" data-page="hlr" data-title="Vérification HLR d'un numéro">
+        <span class="nav-icon">⌕</span>Vérif. HLR
+      </button>
       <button class="nav-item" data-page="costs" data-title="Coûts des SMS de test">
         <span class="nav-icon">€</span>Coûts
       </button>
@@ -677,6 +680,7 @@
                   <th>Latence</th>
                   <th>DLR</th>
                   <th>Statut</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody id="recentBody"></tbody>
@@ -936,6 +940,54 @@
                 <table>
                   <thead><tr><th>Reçu le (horloge du téléphone)</th><th>Expéditeur</th><th>Message</th><th></th></tr></thead>
                   <tbody id="phonesInboxBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div class="page" data-page="hlr" hidden>
+        <div class="config-card" id="hlrLockCard" style="display:none;">
+          <p style="margin:0; font-size:13px; color:var(--text-dim);">
+            Connecte-toi d'abord depuis la page <strong>Configuration</strong> (clé admin) pour vérifier un numéro.
+          </p>
+        </div>
+
+        <div id="hlrPanel" style="display:none;">
+          <section>
+            <div class="section-head">
+              <h2>Vérifier un numéro</h2>
+              <span id="hlrBalance" class="mono" style="font-size:12.5px; color:var(--text-dim);"></span>
+            </div>
+            <div class="config-card">
+              <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                <input type="text" id="hlrMsisdnInput" placeholder="+33612345678" style="min-width:220px;" autocomplete="off" />
+                <select id="hlrRouteSelect" title="Route HLR (automatique = choix du fournisseur)"><option value="">Route : automatique</option></select>
+                <button class="btn btn-sm btn-primary" id="hlrLookupBtn" type="button">Vérifier</button>
+                <label style="font-size:12.5px; color:var(--text-dim);"><input type="checkbox" id="hlrForce" /> Forcer une nouvelle requête</label>
+              </div>
+              <p style="margin:8px 0 0; font-size:12px; color:var(--text-faint);">
+                Format international (+ et indicatif pays). Chaque vérification est facturée par hlr-lookups.com ;
+                un numéro déjà vérifié récemment réutilise le dernier résultat, sauf si « Forcer » est coché.
+              </p>
+              <div id="hlrMsg" class="config-msg" style="margin-top:8px;"></div>
+            </div>
+            <div id="hlrResult" style="margin-top:16px;"></div>
+          </section>
+
+          <section style="margin-top:24px;">
+            <div class="section-head">
+              <h2>Historique des vérifications</h2>
+              <button class="btn btn-sm" id="hlrRefreshBtn" type="button">Actualiser</button>
+            </div>
+            <div class="table-card scroll-card">
+              <div style="overflow-x:auto;">
+                <table class="compact-table">
+                  <thead>
+                    <tr><th>Date</th><th>Numéro</th><th>Statut</th><th>Réseau d'origine</th><th>Porté vers</th><th>Roaming</th><th>MCC/MNC</th><th>Route</th><th>Coût</th><th>Contexte</th></tr>
+                  </thead>
+                  <tbody id="hlrHistoryBody"></tbody>
                 </table>
               </div>
             </div>
@@ -1690,12 +1742,13 @@ document.querySelectorAll('.nav-item').forEach(btn => {
 
     // Le sélecteur de période et l'export CSV n'ont pas de sens sur ces pages
     document.getElementById('topbarControls').style.display =
-      (page === 'config' || page === 'manual' || page === 'testsms' || page === 'costs' || page === 'phones') ? 'none' : 'flex';
+      (page === 'config' || page === 'manual' || page === 'testsms' || page === 'costs' || page === 'phones' || page === 'hlr') ? 'none' : 'flex';
 
     if (page === 'manual') loadManualPage();
     if (page === 'testsms') loadTestsmsPage();
     if (page === 'costs') loadCostsPage();
     if (page === 'phones') loadPhonesPage();
+    if (page === 'hlr') loadHlrPage();
     syncMainWidth();
   });
 });
@@ -1879,7 +1932,7 @@ async function loadRecent() {
   const rows = await res.json();
   const body = document.getElementById('recentBody');
   if (!rows.length) {
-    body.innerHTML = `<tr><td colspan="9" class="empty-state">Pas encore de test envoyé.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="10" class="empty-state">Pas encore de test envoyé.</td></tr>`;
     return;
   }
   body.innerHTML = rows.map(r => `<tr>
@@ -1892,6 +1945,7 @@ async function loadRecent() {
     <td class="mono">${fmtMs(r.latency_ms)}</td>
     <td>${manualHistoryDlrLabel(r.dlr_status, r.dlr_at, r.final_status)}</td>
     <td><span class="pill ${r.final_status}">${r.final_status}</span></td>
+    <td>${hlrButton(r.destination_number, r.final_status, 'test ' + r.code)}</td>
   </tr>`).join('');
 }
 
@@ -3221,7 +3275,7 @@ async function loadTestsmsHistory() {
         <td class="mono">${fmtMs(t.latency_ms)}</td>
         <td>${testsmsReceiptLabel(t.receipt_status)}</td>
         <td>${testsmsStatusPill(t.final_status)}</td>
-        <td>${t.final_status === 'pending' && t.testsms_test_id ? '<button class="btn btn-sm testsms-row-refresh-btn">Rafraîchir</button>' : ''}</td>
+        <td>${t.final_status === 'pending' && t.testsms_test_id ? '<button class="btn btn-sm testsms-row-refresh-btn">Rafraîchir</button>' : ''}${hlrButton(t.msisdn, t.final_status, 'TestSMS #' + t.id)}</td>
       </tr>
     `).join('');
 
@@ -3370,6 +3424,198 @@ async function loadPhonesPage() {
 document.getElementById('phonesRefreshBtn').addEventListener('click', () => loadPhonesPage());
 document.getElementById('phonesDeviceSelect').addEventListener('change', () => loadPhonesInbox().catch(() => showPhonesLock()));
 document.getElementById('phonesQosOnly').addEventListener('change', () => loadPhonesInbox().catch(() => showPhonesLock()));
+
+// ---------- Page "Vérif. HLR" : lookup à la demande (hlr-lookups.com) ----------
+
+// Bouton "HLR" affiché sur les tests non délivrés (Tests récents, Tests
+// fournisseurs) : ouvre la page Vérif. HLR avec le numéro pré-rempli et lance
+// la vérification. Délégation d'événement globale : les tableaux sont
+// re-générés à chaque rafraîchissement.
+function hlrButton(msisdn, finalStatus, context) {
+  if (!msisdn || finalStatus === 'delivered' || finalStatus === 'pending') return '';
+  return `<button class="btn btn-sm hlr-check-btn" type="button" data-msisdn="${escapeAttr(msisdn)}" data-context="${escapeAttr(context || '')}" title="Vérifier ce numéro (HLR)">HLR</button>`;
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.hlr-check-btn');
+  if (!btn) return;
+  openHlrLookup(btn.dataset.msisdn, btn.dataset.context);
+});
+
+function openHlrLookup(msisdn, context) {
+  document.querySelector('.nav-item[data-page="hlr"]').click();
+  document.getElementById('hlrMsisdnInput').value = msisdn;
+  if (getAdminKey()) runHlrLookup(context);
+}
+
+function showHlrLock() {
+  document.getElementById('hlrPanel').style.display = 'none';
+  document.getElementById('hlrLockCard').style.display = 'block';
+}
+function showHlrPanel() {
+  document.getElementById('hlrLockCard').style.display = 'none';
+  document.getElementById('hlrPanel').style.display = 'block';
+}
+
+const HLR_STATUS = {
+  CONNECTED:      { cls: 'delivered', label: 'Connecté', help: 'Numéro valide, téléphone allumé et joignable sur le réseau.' },
+  ABSENT:         { cls: 'timeout',   label: 'Absent', help: 'Numéro valide mais téléphone éteint ou hors couverture.' },
+  INVALID_MSISDN: { cls: 'failed',    label: 'Invalide', help: 'Numéro inexistant ou non attribué.' },
+  UNDETERMINED:   { cls: 'pending',   label: 'Indéterminé', help: "L'opérateur n'a pas pu confirmer l'état du numéro (erreur réseau)." },
+};
+// REJECTED = la route n'a pas obtenu de réponse de l'opérateur : NON facturé,
+// et ne dit rien sur l'existence du numéro → on l'affiche explicitement plutôt
+// que le "UNDETERMINED" générique renvoyé dans ce cas.
+function hlrStatusPill(status, processingStatus) {
+  if (processingStatus === 'REJECTED') {
+    return '<span class="pill timeout" title="La route n\'a pas obtenu de réponse de l\'opérateur. Non facturé : réessaie sur une autre route.">Rejeté — non facturé</span>';
+  }
+  const s = HLR_STATUS[status];
+  if (!s) return `<span class="pill pending">${escapeAttr(status || '—')}</span>`;
+  return `<span class="pill ${s.cls}" title="${escapeAttr(s.help)}">${s.label}</span>`;
+}
+function hlrYesNo(flag, detail) {
+  if (flag == null) return '—';
+  return flag ? `Oui${detail ? ' — ' + escapeAttr(detail) : ''}` : 'Non';
+}
+function hlrCost(c) {
+  return c == null ? '—' : `${Number(c).toFixed(4)} €`;
+}
+
+function renderHlrResult(r) {
+  const s = HLR_STATUS[r.connectivity_status];
+  const roaming = r.is_roaming ? [r.roaming_network, r.roaming_country].filter(Boolean).join(', ') : '';
+  document.getElementById('hlrResult').innerHTML = `
+    <div class="table-card" style="padding:16px 18px;">
+      <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+        <span class="mono" style="font-size:17px;">${escapeAttr(r.msisdn)}</span>
+        ${hlrStatusPill(r.connectivity_status, r.processing_status)}
+        ${r.processing_status === 'REJECTED' && hlrNextRoute(r.route) ? `<button class="btn btn-sm" type="button" id="hlrRetryBtn" data-route="${hlrNextRoute(r.route)}">Réessayer sur la route ${hlrNextRoute(r.route)}</button>` : ''}
+        ${r.cached ? '<span style="font-size:12px; color:var(--text-faint);">résultat enregistré du ' + fmtTime(r.created_at) + ' (non re-facturé)</span>' : ''}
+      </div>
+      <p style="margin:0 0 12px; font-size:13px; color:var(--text-dim);">${r.processing_status === 'REJECTED' ? "La route n'a pas obtenu de réponse de l'opérateur : cela ne veut pas dire que le numéro n'existe pas. Aucun coût." : (s ? s.help : '')}${r.error_description ? ' — ' + escapeAttr(r.error_description) : ''}</p>
+      <table class="compact-table">
+        <tbody>
+          <tr><td>Réseau d'origine</td><td>${escapeAttr([r.original_network, r.original_country].filter(Boolean).join(', ') || '—')}</td></tr>
+          <tr><td>Porté (portabilité)</td><td>${hlrYesNo(r.is_ported, r.ported_network)}</td></tr>
+          <tr><td>En roaming</td><td>${hlrYesNo(r.is_roaming, roaming)}</td></tr>
+          <tr><td>MCC/MNC actuel</td><td class="mono">${escapeAttr(r.mccmnc || '—')}</td></tr>
+          <tr><td>Source</td><td class="mono">${escapeAttr(r.data_source || '—')} / ${escapeAttr(r.processing_status || '—')} / route ${escapeAttr(r.route || '—')}</td></tr>
+          <tr><td>Coût</td><td class="mono">${hlrCost(r.cost)}</td></tr>
+        </tbody>
+      </table>
+    </div>`;
+}
+
+async function runHlrLookup(context) {
+  const input = document.getElementById('hlrMsisdnInput');
+  const msg = document.getElementById('hlrMsg');
+  const btn = document.getElementById('hlrLookupBtn');
+  const msisdn = input.value.trim();
+  if (!msisdn) return;
+  msg.textContent = 'Vérification en cours…';
+  msg.className = 'config-msg';
+  document.getElementById('hlrResult').innerHTML = '';
+  btn.disabled = true;
+  try {
+    const res = await adminFetch('/api/hlr/lookup', {
+      method: 'POST',
+      body: JSON.stringify({
+        msisdn,
+        force: document.getElementById('hlrForce').checked,
+        route: document.getElementById('hlrRouteSelect').value || undefined,
+        context: context || 'manuel',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      msg.textContent = data.error || 'Erreur';
+      msg.className = 'config-msg err';
+      return;
+    }
+    msg.textContent = '';
+    hlrLastContext = context || 'manuel';
+    renderHlrResult(data);
+    loadHlrHistory();
+    if (!data.cached) loadHlrBalance();
+  } catch (e) {
+    if (e.message === 'admin_unauthorized') { showHlrLock(); return; }
+    msg.textContent = 'Erreur réseau.';
+    msg.className = 'config-msg err';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+let hlrRoutes = [];
+let hlrLastContext = 'manuel';
+// Route suivante dans la liste du compte, après celle qui vient d'être rejetée.
+function hlrNextRoute(current) {
+  if (!hlrRoutes.length) return null;
+  const i = hlrRoutes.indexOf(current);
+  const next = hlrRoutes[(i + 1) % hlrRoutes.length];
+  return next === current ? null : next;
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('#hlrRetryBtn');
+  if (!btn) return;
+  document.getElementById('hlrRouteSelect').value = btn.dataset.route;
+  runHlrLookup(hlrLastContext);
+});
+
+async function loadHlrBalance() {
+  const el = document.getElementById('hlrBalance');
+  try {
+    const res = await adminFetch('/api/hlr/balance');
+    const data = await res.json();
+    el.textContent = res.ok && data.balance != null ? `Crédit restant : ${Number(data.balance).toFixed(2)} €` : '';
+  } catch (e) { el.textContent = ''; }
+}
+
+async function loadHlrHistory() {
+  const body = document.getElementById('hlrHistoryBody');
+  const rows = await adminFetch('/api/hlr/lookups?limit=100').then(r => r.json());
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="10" class="empty-state">Aucune vérification pour le moment.</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map(r => `
+    <tr>
+      <td class="mono">${fmtTime(r.created_at)}</td>
+      <td class="mono">${escapeAttr(r.msisdn)}</td>
+      <td>${hlrStatusPill(r.connectivity_status, r.processing_status)}</td>
+      <td class="truncate-sm">${escapeAttr([r.original_network, r.original_country].filter(Boolean).join(', ') || '—')}</td>
+      <td class="truncate-sm">${r.is_ported ? escapeAttr(r.ported_network || 'Oui') : (r.is_ported === false ? 'Non' : '—')}</td>
+      <td class="truncate-sm">${r.is_roaming ? escapeAttr(r.roaming_country || r.roaming_network || 'Oui') : (r.is_roaming === false ? 'Non' : '—')}</td>
+      <td class="mono">${escapeAttr(r.mccmnc || '—')}</td>
+      <td class="mono">${escapeAttr(r.route || '—')}</td>
+      <td class="mono">${hlrCost(r.cost)}</td>
+      <td class="truncate-sm">${escapeAttr(r.context || '')}</td>
+    </tr>`).join('');
+}
+
+async function loadHlrPage() {
+  if (!getAdminKey()) { showHlrLock(); return; }
+  try {
+    const status = await adminFetch('/api/hlr/status').then(r => r.json());
+    hlrRoutes = status.routes || [];
+    const sel = document.getElementById('hlrRouteSelect');
+    const previous = sel.value;
+    sel.innerHTML = '<option value="">Route : automatique</option>' + hlrRoutes.map(r => `<option value="${escapeAttr(r)}">Route ${escapeAttr(r)}</option>`).join('');
+    if (hlrRoutes.includes(previous)) sel.value = previous;
+    showHlrPanel();
+    const msg = document.getElementById('hlrMsg');
+    if (!status.configured) {
+      msg.textContent = "Fonctionnalité désactivée : ajoute HLR_LOOKUPS_API_KEY et HLR_LOOKUPS_API_SECRET dans le .env du serveur.";
+      msg.className = 'config-msg err';
+    }
+    await Promise.all([loadHlrHistory(), status.configured ? loadHlrBalance() : null]);
+  } catch (e) {
+    showHlrLock();
+  }
+}
+document.getElementById('hlrLookupBtn').addEventListener('click', () => runHlrLookup());
+document.getElementById('hlrMsisdnInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') runHlrLookup(); });
+document.getElementById('hlrRefreshBtn').addEventListener('click', () => loadHlrPage());
 
 async function loadCostsPage() {
   if (!getAdminKey()) { showCostsLock(); return; }
