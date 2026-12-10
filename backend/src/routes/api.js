@@ -572,7 +572,7 @@ router.get("/stats/recent", (req, res) => {
 
   const rows = db
     .prepare(`
-      SELECT t.*, r.name as route_name, r.provider_id, r.country, r.operator
+      SELECT t.*, r.name as route_name, r.provider_id, r.country, r.operator, r.destination_number
       FROM test_messages t JOIN routes r ON r.id = t.route_id
       ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""}
       ORDER BY t.sent_at DESC LIMIT ?

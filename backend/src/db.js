@@ -298,4 +298,34 @@ if (db.prepare(`SELECT COUNT(*) AS n FROM sms_costs`).get().n === 0) {
   [["FR", "France"], ["IT", "Italie"], ["DE", "Allemagne"], ["ES", "Espagne"]].forEach(([code, name]) => seedCost.run(code, name));
 }
 
+// Vérifications HLR à la demande (page "Vérif. HLR" du dashboard, voir
+// providers/hlrlookups.js). Une ligne par lookup réellement facturé : sert
+// d'historique et de cache (un même numéro vérifié récemment n'est pas
+// re-facturé, voir routes/hlr-api.js). raw_response garde la réponse
+// complète du fournisseur pour ne rien perdre des champs non affichés.
+db.exec(`
+CREATE TABLE IF NOT EXISTS hlr_lookups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  msisdn TEXT NOT NULL,
+  provider_lookup_id TEXT,
+  connectivity_status TEXT,
+  processing_status TEXT,
+  mccmnc TEXT,
+  original_network TEXT,
+  original_country TEXT,
+  is_ported INTEGER,
+  ported_network TEXT,
+  is_roaming INTEGER,
+  roaming_network TEXT,
+  roaming_country TEXT,
+  data_source TEXT,
+  error_description TEXT,
+  cost REAL,
+  context TEXT,
+  raw_response TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hlr_lookups_msisdn ON hlr_lookups(msisdn, created_at);
+`);
+
 module.exports = db;
